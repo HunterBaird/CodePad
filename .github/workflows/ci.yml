@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (Ubuntu 24.04)
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.title, '#skip-ci')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install Linux system dependencies (GPUI)
+        uses: awalsh128/cache-apt-pkgs-action@e2386ded6683564b40299d8b8e2ecd74275cd899
+        with:
+          version: gpui-1
+          packages: >-
+            build-essential
+            pkg-config
+            libxkbcommon-dev
+            libxkbcommon-x11-dev
+            libwayland-dev
+            libxcb1-dev
+            libxcb-render0-dev
+            libxcb-shape0-dev
+            libxcb-xfixes0-dev
+            libx11-dev
+            libfontconfig1-dev
+            libfreetype6-dev
+            libvulkan-dev
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+
+      - name: Check Rust formatting and Clippy
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+
+      - name: Test Rust workspace (core, GPUI and terminal helper)
+        run: cargo test --locked --workspace
+
+      - name: Smoke-test the terminal helper in a pseudo-terminal
+        run: python3 scripts/linux-smoke.py target/debug/codepad-desktop
+
+  macos:
+    name: macOS
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.title, '#skip-ci')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+
+      - name: Check Clippy on Rust workspace
+        run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+
+      - name: Test Rust workspace (core, GPUI and terminal helper)
+        run: cargo test --locked --workspace
+
+      - name: Smoke-test the terminal helper in a pseudo-terminal
+        run: python3 scripts/linux-smoke.py target/debug/codepad-desktop
+
+  windows:
+    name: Windows
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.title, '#skip-ci')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+
+      - name: Check Clippy on Rust workspace
+        run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+
+      - name: Test Rust workspace (core, GPUI and terminal helper)
+        run: cargo test --locked --workspace

@@ -1,0 +1,12 @@
+CodePad for Linux
+
+Run ./codepad from this folder.
+
+To add it to your app menu:
+    install -Dm755 codepad ~/.local/bin/codepad
+    install -Dm644 codepad.png ~/.local/share/icons/hicolor/512x512/apps/codepad.png
+    install -Dm644 codepad.desktop ~/.local/share/applications/codepad.desktop
+
+~/.local/bin must be on your PATH. CodePad needs your desktop's usual graphics
+libraries (Vulkan, xkbcommon, Wayland or X11, fontconfig), which most
+distributions already include. Your library is stored in ~/.config/io.github.hunterbaird.codepad.

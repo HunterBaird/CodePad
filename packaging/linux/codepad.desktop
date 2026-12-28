@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CodePad
+GenericName=Project Launcher
+Comment=Launch your own software projects
+Exec=codepad
+Icon=codepad
+Terminal=false
+Categories=Development;

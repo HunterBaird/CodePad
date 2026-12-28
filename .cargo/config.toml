@@ -1,0 +1,2 @@
+[alias]
+test-terminals = "test -p codepad-core --test session_flows -- --ignored"

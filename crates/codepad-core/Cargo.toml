@@ -1,0 +1,20 @@
+[package]
+name = "codepad-core"
+version = "0.4.1"
+edition = "2024"
+rust-version = "1.91"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+shell-words = "1"
+open = "5"
+url = "2"
+socket2 = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["process", "termios"] }

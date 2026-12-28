@@ -1,0 +1,49 @@
+[package]
+name = "codepad-desktop"
+version = "0.4.1"
+edition = "2024"
+rust-version = "1.91"
+license = "GPL-3.0-only"
+publish = false
+repository = "https://github.com/HunterBaird/CodePad"
+description = "Desktop launcher for your own software projects"
+
+[dependencies]
+codepad-core = { path = "../codepad-core" }
+async-channel = "2"
+dirs = "6"
+notify-rust = "4.19"
+jiff = "0.2"
+regex = "1"
+unicode-width = "0.2"
+uuid = { version = "1", features = ["v4"] }
+gpui-kit = "=0.13.0"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+gpui-kit = { version = "=0.13.0", features = ["test-support"] }
+serde_json = "1"
+tempfile = "3"
+
+[package.metadata.deb]
+name = "codepad"
+maintainer = "Hunter Baird"
+copyright = "2026, Hunter Baird"
+extended-description = "A desktop launcher for your own software projects. Projects stay where they are; CodePad remembers how to run them."
+section = "devel"
+priority = "optional"
+depends = "$auto, libvulkan1, libwayland-client0, libfontconfig1"
+recommends = "mesa-vulkan-drivers"
+assets = [
+    ["target/release/codepad-desktop", "usr/bin/codepad", "755"],
+    ["../../packaging/linux/codepad.desktop", "usr/share/applications/codepad.desktop", "644"],
+    ["../../assets/icon.png", "usr/share/icons/hicolor/512x512/apps/codepad.png", "644"],
+    ["../../LICENSE", "usr/share/doc/codepad/LICENSE", "644"],
+    ["../../THIRD-PARTY-NOTICES.txt", "usr/share/doc/codepad/THIRD-PARTY-NOTICES.txt", "644"],
+]

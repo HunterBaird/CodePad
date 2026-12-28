@@ -1,0 +1,241 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - "release/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: read
+        name: Read the version and match it to the tag
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/codepad-desktop/Cargo.toml | head -1)"
+          core="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/codepad-core/Cargo.toml | head -1)"
+          [ "$version" = "$core" ] || { echo "::error::codepad-desktop is $version but codepad-core is $core"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match Cargo version $version"; exit 1
+          fi
+          [ -f "packaging/release-notes/v$version.md" ] || { echo "::error::Missing packaging/release-notes/v$version.md"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39
+        with:
+          tool: cargo-about@0.9.3
+      - name: Check that the third-party notices are up to date
+        run: python3 scripts/third-party-notices.py --check
+
+  windows:
+    name: Windows x64
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Install Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Package
+        run: ./scripts/package-windows.ps1 -Output dist -RequireInstaller
+      - name: Check the portable ZIP
+        run: |
+          $zip = "dist/CodePad-${{ needs.version.outputs.version }}-windows-x64-portable.zip"
+          Expand-Archive -LiteralPath $zip -DestinationPath check
+          $version = (Get-Item check/CodePad.exe).VersionInfo.ProductVersion
+          if ($version -ne '${{ needs.version.outputs.version }}') { throw "CodePad.exe reports version $version" }
+          foreach ($file in 'README.md', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') {
+            if (-not (Test-Path "check/$file")) { throw "$file is missing from the ZIP" }
+          }
+      - name: Install and uninstall silently
+        run: |
+          $setup = "dist/CodePad-${{ needs.version.outputs.version }}-windows-x64-setup.exe"
+          $dir = Join-Path $env:RUNNER_TEMP 'CodePad'
+          $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CodePad.lnk'
+          $run = { param($file, $arguments) (Start-Process $file $arguments -Wait -PassThru).ExitCode }
+          $code = & $run $setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
+          if ($code -ne 0) { throw "Setup exited with $code" }
+          $version = (Get-Item "$dir/CodePad.exe").VersionInfo.ProductVersion
+          if ($version -ne '${{ needs.version.outputs.version }}') { throw "Installed CodePad.exe reports version $version" }
+          foreach ($file in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') {
+            if (-not (Test-Path "$dir/$file")) { throw "$file was not installed" }
+          }
+          if (-not (Test-Path $shortcut)) { throw 'The Start Menu shortcut is missing' }
+          $uninstall = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+            Where-Object { $_.GetValue('DisplayName') -eq 'CodePad' }
+          if (-not $uninstall) { throw 'CodePad is missing from installed apps' }
+          $code = & $run "$dir/unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($code -ne 0) { throw "Uninstall exited with $code" }
+          Start-Sleep -Seconds 5
+          if (Test-Path "$dir/CodePad.exe") { throw 'Uninstall left CodePad.exe behind' }
+          if (Test-Path $shortcut) { throw 'Uninstall left the Start Menu shortcut behind' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows
+          path: |
+            dist/*.zip
+            dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Package
+        run: scripts/package-macos.sh dist
+      - name: Check the packaged app
+        run: |
+          app=dist/CodePad.app
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          [ "$version" = "${{ needs.version.outputs.version }}" ] || { echo "::error::Info.plist says $version"; exit 1; }
+          for file in LICENSE THIRD-PARTY-NOTICES.txt; do
+            [ -f "$app/Contents/Resources/$file" ] || { echo "::error::The app has no $file"; exit 1; }
+          done
+          lipo -info "$app/Contents/MacOS/CodePad"
+          python3 scripts/linux-smoke.py "$app/Contents/MacOS/CodePad"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  linux:
+    name: Linux x64
+    needs: version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install Linux system dependencies (GPUI)
+        uses: awalsh128/cache-apt-pkgs-action@e2386ded6683564b40299d8b8e2ecd74275cd899
+        with:
+          version: gpui-2204-1
+          packages: >-
+            build-essential
+            pkg-config
+            libxkbcommon-dev
+            libxkbcommon-x11-dev
+            libwayland-dev
+            libxcb1-dev
+            libxcb-render0-dev
+            libxcb-shape0-dev
+            libxcb-xfixes0-dev
+            libx11-dev
+            libfontconfig1-dev
+            libfreetype6-dev
+            libvulkan-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39
+        with:
+          tool: cargo-deb
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Package
+        run: scripts/package-linux.sh dist
+      - name: Check the packages
+        run: |
+          name="CodePad-${{ needs.version.outputs.version }}-linux-x64"
+          mkdir check
+          tar -xzf "dist/$name.tar.gz" -C check
+          ls "check/$name/LICENSE" "check/$name/THIRD-PARTY-NOTICES.txt"
+          python3 scripts/linux-smoke.py "check/$name/codepad"
+
+          dpkg-deb --info "dist/$name.deb"
+          dpkg-deb --field "dist/$name.deb" Depends | grep -q libvulkan1
+          dpkg-deb --contents "dist/$name.deb"
+          sudo apt-get install -y "./dist/$name.deb"
+          ls /usr/share/doc/codepad/LICENSE /usr/share/doc/codepad/THIRD-PARTY-NOTICES.txt
+          python3 scripts/linux-smoke.py /usr/bin/codepad
+          sudo apt-get remove -y codepad
+
+          (cd check && "../dist/$name.AppImage" --appimage-extract >/dev/null)
+          ls check/squashfs-root/usr/share/doc/codepad/{LICENSE,THIRD-PARTY-NOTICES.txt}
+          ! ldd check/squashfs-root/usr/bin/codepad | grep "not found"
+          python3 scripts/linux-smoke.py check/squashfs-root/usr/bin/codepad
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.AppImage
+          if-no-files-found: error
+
+  release:
+    name: Checksums and draft release
+    needs: [version, windows, macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write and verify SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: checksums
+          path: dist/SHA256SUMS.txt
+      - name: Create the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          {
+            cat "packaging/release-notes/v$VERSION.md"
+            printf '\n## SHA-256\n\n```\n'
+            cat dist/SHA256SUMS.txt
+            printf '```\n'
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --draft --verify-tag \
+            --title "CodePad $VERSION" \
+            --notes-file notes.md
