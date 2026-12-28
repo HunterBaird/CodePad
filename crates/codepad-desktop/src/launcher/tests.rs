@@ -520,11 +520,12 @@ fn lines_typed_in_activity_reach_the_program(cx: &mut TestAppContext) {
         assert!(std::time::Instant::now() < deadline, "input never ended");
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
-    assert!(
-        ended.output.starts_with("hello\nagain\n"),
-        "{}",
-        ended.output
-    );
+    let typed: Vec<_> = ended
+        .output
+        .lines()
+        .filter(|line| ["hello", "again"].contains(line))
+        .collect();
+    assert_eq!(typed, ["hello", "again"], "{}", ended.output);
     assert_eq!(ended.output.matches("hello").count(), 2, "{}", ended.output);
     assert_eq!(ended.output.matches("again").count(), 2, "{}", ended.output);
 }

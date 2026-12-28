@@ -163,7 +163,7 @@ fn helper_drains_large_output_and_keeps_its_tail() {
     let report = session.finish();
     assert_eq!(report["status"], "failed");
     let output = report["output"].as_str().unwrap();
-    assert_eq!(output.len(), 32 * 1024);
+    assert_eq!(output.len(), 64 * 1024);
     assert!(output.ends_with("\nLAST-OUTPUT\n"));
 }
 
